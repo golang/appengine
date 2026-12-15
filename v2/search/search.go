@@ -217,9 +217,12 @@ func (x *Index) Get(c context.Context, id string, dst interface{}) error {
 	if id == "" || !validIndexNameOrDocID(id) {
 		return fmt.Errorf("search: invalid ID %q", id)
 	}
+	// spec is modified by Call when applying the current Namespace, so copy it to
+	// avoid retaining the namespace beyond the scope of the Call.
+	spec := x.spec
 	req := &pb.ListDocumentsRequest{
 		Params: &pb.ListDocumentsParams{
-			IndexSpec:  &x.spec,
+			IndexSpec:  &spec,
 			StartDocId: proto.String(id),
 			Limit:      proto.Int32(1),
 		},
@@ -252,10 +255,13 @@ func (x *Index) DeleteMulti(c context.Context, ids []string) error {
 		return ErrTooManyDocuments
 	}
 
+	// spec is modified by Call when applying the current Namespace, so copy it to
+	// avoid retaining the namespace beyond the scope of the Call.
+	spec := x.spec
 	req := &pb.DeleteDocumentRequest{
 		Params: &pb.DeleteDocumentParams{
 			DocId:     ids,
-			IndexSpec: &x.spec,
+			IndexSpec: &spec,
 		},
 	}
 	res := &pb.DeleteDocumentResponse{}
@@ -298,9 +304,12 @@ func (x *Index) List(c context.Context, opts *ListOptions) *Iterator {
 }
 
 func moreList(t *Iterator) error {
+	// spec is modified by Call when applying the current Namespace, so copy it to
+	// avoid retaining the namespace beyond the scope of the Call.
+	spec := t.index.spec
 	req := &pb.ListDocumentsRequest{
 		Params: &pb.ListDocumentsParams{
-			IndexSpec: &t.index.spec,
+			IndexSpec: &spec,
 		},
 	}
 	if t.listStartID != "" {
@@ -380,9 +389,13 @@ func moreSearch(t *Iterator) error {
 	// lets us return a Cursor for every iterator document. The two cursor
 	// types are largely interchangeable: a page cursor is the same as the
 	// last per-result cursor in a given search response.
+	//
+	// spec is modified by Call when applying the current Namespace, so copy it to
+	// avoid retaining the namespace beyond the scope of the Call.
+	spec := t.index.spec
 	req := &pb.SearchRequest{
 		Params: &pb.SearchParams{
-			IndexSpec:  &t.index.spec,
+			IndexSpec:  &spec,
 			Query:      &t.searchQuery,
 			Cursor:     t.searchCursor,
 			CursorType: pb.SearchParams_PER_RESULT.Enum(),

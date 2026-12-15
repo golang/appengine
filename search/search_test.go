@@ -5,6 +5,7 @@
 package search
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"reflect"
@@ -1143,6 +1144,82 @@ func TestNamespaceResetting(t *testing.T) {
 	i.Put(c2, "something", &searchDoc)
 	if ns := <-namec; ns != nil {
 		t.Errorf(`Put with c2: ns = %q, want nil`, *ns)
+	}
+}
+
+func TestNamespaceNotRetained(t *testing.T) {
+	// Call applies the namespace of the context by writing it into the IndexSpec
+	// of the request, so each operation must hand it a copy of the spec the Index
+	// holds. Otherwise the first namespaced call pins that namespace onto the
+	// Index and every later call keeps using it.
+	namec := make(chan *string, 1)
+
+	cases := []struct {
+		desc   string
+		method string
+		fake   interface{}
+		op     func(index *Index, c context.Context)
+	}{
+		{
+			desc:   "Get",
+			method: "ListDocuments",
+			fake: func(req *pb.ListDocumentsRequest, res *pb.ListDocumentsResponse) error {
+				namec <- req.Params.IndexSpec.Namespace
+				return fmt.Errorf("RPC error")
+			},
+			op: func(index *Index, c context.Context) { index.Get(c, "id", &TestDoc{}) },
+		},
+		{
+			desc:   "Delete",
+			method: "DeleteDocument",
+			fake: func(req *pb.DeleteDocumentRequest, res *pb.DeleteDocumentResponse) error {
+				namec <- req.Params.IndexSpec.Namespace
+				return fmt.Errorf("RPC error")
+			},
+			op: func(index *Index, c context.Context) { index.Delete(c, "id") },
+		},
+		{
+			desc:   "List",
+			method: "ListDocuments",
+			fake: func(req *pb.ListDocumentsRequest, res *pb.ListDocumentsResponse) error {
+				namec <- req.Params.IndexSpec.Namespace
+				return fmt.Errorf("RPC error")
+			},
+			op: func(index *Index, c context.Context) { index.List(c, nil).Next(nil) },
+		},
+		{
+			desc:   "Search",
+			method: "Search",
+			fake: func(req *pb.SearchRequest, res *pb.SearchResponse) error {
+				namec <- req.Params.IndexSpec.Namespace
+				return fmt.Errorf("RPC error")
+			},
+			op: func(index *Index, c context.Context) { index.Search(c, "gopher", nil).Next(nil) },
+		},
+	}
+
+	for _, tc := range cases {
+		c0 := aetesting.FakeSingleContext(t, "search", tc.method, tc.fake)
+		c1, err := appengine.Namespace(c0, "A")
+		if err != nil {
+			t.Fatalf("%s: appengine.Namespace: %v", tc.desc, err)
+		}
+		index, err := Open("Doc")
+		if err != nil {
+			t.Fatalf("%s: err from Open: %v", tc.desc, err)
+		}
+
+		tc.op(index, c1)
+		if ns := <-namec; ns == nil {
+			t.Errorf(`%s with namespace A: ns = nil, want "A"`, tc.desc)
+		} else if *ns != "A" {
+			t.Errorf(`%s with namespace A: ns = %q, want "A"`, tc.desc, *ns)
+		}
+
+		tc.op(index, c0)
+		if ns := <-namec; ns != nil {
+			t.Errorf("%s without a namespace: ns = %q, want nil", tc.desc, *ns)
+		}
 	}
 }
 
